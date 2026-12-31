@@ -41,6 +41,7 @@ $classLoader = require $vendorAutoload;
 // namespaces under test, and the unit test namespace itself, by hand.
 $classLoader->addPsr4('Akeeba\\Component\\Panopticon\\Api\\', __DIR__ . '/../../component/api/src');
 $classLoader->addPsr4('Akeeba\\Plugin\\Console\\Panopticon\\', __DIR__ . '/../../plugins/console/panopticon/src');
+$classLoader->addPsr4('Akeeba\\Plugin\\System\\Panopticon\\', __DIR__ . '/../../plugins/system/panopticon/src');
 $classLoader->addPsr4('Akeeba\\Panopticon\\Tests\\Unit\\', __DIR__);
 
 // A couple of production classes are declared with a Joomla Framework base class/interface/trait that

@@ -22,7 +22,7 @@ class BackendTokenDisplayTest extends AbstractApiTestCase
 		$persona = SiteFixtures::persona(SiteFixtures::POWERFUL);
 		$html    = $this->connectorPage($persona['username'], SiteFixtures::PASSWORD);
 
-		$this->assertStringContainsString('Akeeba Panopticon Connector', $html, 'The page did not load');
+		$this->assertStringContainsString('Custosio Connect', $html, 'The page did not load');
 		$this->assertStringNotContainsString($persona['token'], $html);
 		$this->assertStringContainsString(self::NOTICE, $html);
 		$this->assertStringNotContainsString('You have not created a Joomla! API token', $html);
