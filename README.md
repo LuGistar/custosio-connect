@@ -14,8 +14,8 @@ The extension elements, the API routes, the database table and the console comma
 
 * Joomla 4.0 to 6.2, inclusive
 * PHP 7.2 through 8.6, inclusive
-* (Optional) Akeeba Backup Professional 9.x or 10.x — to enable backup features
-* (Optional) Admin Tools Professional 7.x — to enable security features
+* (Optional) Akeeba Backup Professional 9.x or 10.x — to enable backup features (untested)
+* (Optional) Admin Tools Professional 7.x — to enable security features (untested)
 
 ## Build instructions
 
