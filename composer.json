@@ -3,7 +3,7 @@
 	"type": "project",
 	"description": "Akeeba Panopticon Connector — Joomla connector application for Akeeba Panopticon",
 	"homepage": "https://github.com/getpanopticon/panopticon-connector",
-	"license": "GPL-3.0+",
+	"license": "AGPL-3.0-or-later",
 	"authors": [
 		{
 			"name": "Nicholas K. Dionysopoulos",

@@ -9,6 +9,7 @@ namespace Akeeba\Component\Panopticon\Api\Model;
 
 defined('_JEXEC') || die;
 
+use Akeeba\Component\Panopticon\Api\Library\CoreUpdateOrigin;
 use Akeeba\Component\Panopticon\Api\Library\SecurityLevel;
 use Exception;
 use Joomla\CMS\Component\ComponentHelper;
@@ -37,6 +38,14 @@ class ExtensionsModel extends ListModel
 	 */
 	private ?bool $hasSecurityColumn = null;
 
+	/**
+	 * Have the update servers been asked for this request? The list and its item count both go through `_getList()`.
+	 *
+	 * @var   bool
+	 * @since 1.2.3
+	 */
+	private bool $updatesRefreshed = false;
+
 	public function __construct($config = [], ?MVCFactoryInterface $factory = null)
 	{
 		$config['filter_fields'] = $config['filter_fields'] ?? [
@@ -53,7 +62,7 @@ class ExtensionsModel extends ListModel
 	 * Asks Joomla!™ to refresh its extension updates cache, if necessary.
 	 *
 	 * @param   bool         $forceReload   Should I force-reload **all** updates?
-	 * @param   int|null     $cacheTimeout  Cache timeout in hours, NULL for configured default
+	 * @param   int|null     $cacheTimeout  How old cached information may be, in hours; NULL to ask the update servers
 	 * @param   string|null  $minStability  Minimum stability, NULL for configured default
 	 *
 	 * @return  void
@@ -65,21 +74,13 @@ class ExtensionsModel extends ListModel
 	{
 		// Get the updates caching duration and minimum stability
 		$params       = ComponentHelper::getComponent('com_installer')->getParams();
-		$cacheTimeout = $cacheTimeout ?? 3600 * ((int) $params->get('cachetimeout', 6));
+		// Without an explicit request parameter (hours) there is no caching: new updates, including security updates,
+		// must show on the next request, and an update lost to a failed download must come back with the next one.
+		$cacheTimeout = 3600 * max(0, min(24, (int) $cacheTimeout));
 		$minStability = $minStability ?? (int) $params->get('minimum_stability', Updater::STABILITY_STABLE);
 
 		// Make sure the parameters have values and that they are within bounds.
-		$cacheTimeout = (int) ($cacheTimeout ?: 6);
 		$minStability = (int) ($minStability ?: Updater::STABILITY_STABLE);
-
-		if ($cacheTimeout <= 0)
-		{
-			$cacheTimeout = 1;
-		}
-		elseif ($cacheTimeout >= 24)
-		{
-			$cacheTimeout = 24;
-		}
 
 		if (!in_array($minStability, [
 			Updater::STABILITY_DEV, Updater::STABILITY_ALPHA, Updater::STABILITY_BETA, Updater::STABILITY_RC,
@@ -105,6 +106,11 @@ class ExtensionsModel extends ListModel
 			}
 		}
 
+		$db = method_exists($this, 'getDatabase') ? $this->getDatabase() : $this->getDbo();
+
+		// Core records come from the core update site only.
+		CoreUpdateOrigin::discardForeignUpdates($db);
+
 		// Ask Joomla! to refresh its update information.
 		try
 		{
@@ -114,6 +120,8 @@ class ExtensionsModel extends ListModel
 		{
 			// Just in case…
 		}
+
+		CoreUpdateOrigin::discardForeignUpdates($db);
 	}
 
 	protected function getListQuery()
@@ -191,10 +199,14 @@ class ExtensionsModel extends ListModel
 
 	protected function _getList($query, $limitstart = 0, $limit = 0)
 	{
-		// Tell Joomla! to retrieve updates (with optional force-updating)
-		$this->refreshUpdateInformation(
-			$this->getState('filter.force', false), $this->getState('filter.timeout', null)
-		);
+		// Tell Joomla! to retrieve updates (with optional force-updating), once per request
+		if (!$this->updatesRefreshed)
+		{
+			$this->updatesRefreshed = true;
+			$this->refreshUpdateInformation(
+				$this->getState('filter.force', false), $this->getState('filter.timeout', null)
+			);
+		}
 
 		// Get all items from the database. We deliberately don't apply any limits just yet.
 		$items = parent::_getList($query);
@@ -467,6 +479,12 @@ class ExtensionsModel extends ListModel
 			$updateSitesPerEid[$item->extension_id]   = $updateSitesPerEid[$item->extension_id] ?? [];
 			$updateSitesPerEid[$item->extension_id][] = $item->update_site_id;
 			$updateSiteIDs[]                          = $item->update_site_id;
+		}
+
+		// None of the listed extensions has an update site; whereIn() cannot take an empty list.
+		if (empty($updateSiteIDs))
+		{
+			return [];
 		}
 
 		$query = $db->getQuery(true)

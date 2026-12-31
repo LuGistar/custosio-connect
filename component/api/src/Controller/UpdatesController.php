@@ -9,9 +9,11 @@ namespace Akeeba\Component\Panopticon\Api\Controller;
 
 defined('_JEXEC') || die;
 
+use Akeeba\Component\Panopticon\Api\Library\CoreUpdateOrigin;
 use Akeeba\Component\Panopticon\Api\Mixin\J6FixBrokenModelStateTrait;
 use Joomla\CMS\Application\CMSApplication;
 use Joomla\CMS\Component\ComponentHelper;
+use Joomla\CMS\Factory;
 use Joomla\CMS\Installer\Installer;
 use Joomla\CMS\MVC\Controller\ApiController;
 use Joomla\CMS\MVC\Factory\MVCFactory;
@@ -88,6 +90,9 @@ class UpdatesController extends ApiController
 		}
 
 		$reportedResults = [];
+
+		// The core may be among the extensions asked for.
+		CoreUpdateOrigin::discardForeignUpdates(Factory::getContainer()->get('DatabaseDriver'));
 
 		foreach ($extensionIDs as $eid)
 		{

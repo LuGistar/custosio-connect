@@ -43,3 +43,6 @@ RELEASENOTES text eol=lf
 *.ttf binary
 *.otf binary
 *.eot binary
+
+# Build scripts must keep LF line endings
+scripts/build/* text eol=lf

@@ -11,9 +11,9 @@
     <author>Akeeba Ltd</author>
     <creationDate>2026-12-08</creationDate>
     <copyright>(C) 2023-2025 Nicholas K. Dionysopoulos / Akeeba Ltd</copyright>
-    <license>GNU General Public License version 3 or later; see LICENSE.txt</license>
-    <authorEmail>no-reply@akeeba.com</authorEmail>
-    <authorUrl>www.akeeba.com</authorUrl>
+    <license>GNU Affero General Public License version 3 or later; see LICENSE.txt</license>
+    <authorEmail>security@luluksa.de</authorEmail>
+    <authorUrl>https://custosio.luluksa.de/</authorUrl>
     <version>1.2.2</version>
     <description>COM_PANOPTICON_XML_DESCRIPTION</description>
     <namespace path="src">Akeeba\Component\Panopticon</namespace>
@@ -24,6 +24,13 @@
             <file driver="postgresql" charset="utf8">sql/install.postgresql.utf8.sql</file>
         </sql>
     </install>
+
+    <uninstall>
+        <sql>
+            <file driver="mysql" charset="utf8">sql/uninstall.mysql.utf8.sql</file>
+            <file driver="postgresql" charset="utf8">sql/uninstall.postgresql.utf8.sql</file>
+        </sql>
+    </uninstall>
 
     <update>
         <schemas>

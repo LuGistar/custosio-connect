@@ -9,6 +9,8 @@ namespace Akeeba\Component\Panopticon\Api\Controller;
 
 defined('_JEXEC') || die;
 
+use Akeeba\Component\Panopticon\Api\Library\ChecksumSource;
+use Akeeba\Component\Panopticon\Api\Library\UpdatePackageFile;
 use Akeeba\Component\Panopticon\Api\Mixin\HttpResponseCompatibilityTrait;
 use Akeeba\Component\Panopticon\Api\Mixin\J6FixBrokenModelStateTrait;
 use Akeeba\Component\Panopticon\Api\Model\CoreModel;
@@ -19,7 +21,6 @@ use Joomla\CMS\MVC\Controller\ApiController;
 use Joomla\CMS\Serializer\JoomlaSerializer;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Http\HttpFactory;
-use Joomla\Registry\Registry;
 use Tobscure\JsonApi\Resource;
 
 class CoreController extends ApiController
@@ -199,6 +200,14 @@ class CoreController extends ApiController
 
 	public function postUpdate()
 	{
+		// The optional file name is deleted later on; refuse anything but a plain package name before starting.
+		$basename = $this->input->getRaw('basename', null);
+
+		if ($basename !== null && $basename !== '')
+		{
+			UpdatePackageFile::assertName($basename);
+		}
+
 		$options['format']    = '{DATE}\t{TIME}\t{LEVEL}\t{CODE}\t{MESSAGE}';
 		$options['text_file'] = 'joomla_update.php';
 		Log::addLogger($options, Log::INFO, ['Update', 'databasequery', 'jerror']);
@@ -219,7 +228,6 @@ class CoreController extends ApiController
 
 		$model->finaliseUpgrade();
 
-		$basename = $this->input->getRaw('basename', null);
 		$this->app->setUserState('com_joomlaupdate.file', $basename);
 		$model->cleanUp();
 	}
@@ -239,76 +247,55 @@ class CoreController extends ApiController
 		$this->app->setHeader('status', $errorCode);
 	}
 
+	/**
+	 * Downloads the list of reference checksums. There is no default source: the caller has to name one.
+	 */
 	public function prepareChecksum()
 	{
-		$version = JVERSION;
-
-		$base = trim((string) $this->input->get('checksumsBaseUrl', '', 'raw'));
-
-		if ($base === '' || !preg_match('#^https?://#i', $base))
-		{
-			$base = 'https://getpanopticon.com/checksums';
-		}
-
-		$url = rtrim($base, '/') . "/joomla/{$version}/sha256_squash.json.gz";
-		$tmpFile = Factory::getApplication()->get('tmp_path') . '/sha256_squash.json.gz';
-
-		$options = new Registry();
-		$options->set('transport.curl', [CURLOPT_FOLLOWLOCATION => true]);
-		$http     = (new HttpFactory)->getHttp($options);
-		$response = $http->get($url);
-
-		if ($this->getResponseStatusCode($response) !== 200)
-		{
-			throw new \RuntimeException("Could not download checksums from $url (HTTP " . $this->getResponseStatusCode($response) . ")");
-		}
-
-		$body = $this->getResponseBody($response);
-		file_put_contents($tmpFile, $body);
-
-		$gzContent = gzdecode($body);
-
-		if ($gzContent === false)
-		{
-			@unlink($tmpFile);
-			throw new \RuntimeException("Failed to decompress checksums file");
-		}
-
-		$checksums = json_decode($gzContent, true);
-
-		if (json_last_error() !== JSON_ERROR_NONE)
-		{
-			@unlink($tmpFile);
-			throw new \RuntimeException("Failed to parse checksums JSON: " . json_last_error_msg());
-		}
-
-		@unlink($tmpFile);
-
 		$db = Factory::getDbo();
 
+		// Whatever happens next, results must never be computed against an older list.
 		$db->truncateTable('#__panopticon_coresums');
 
-		$paths     = array_keys($checksums);
-		$total     = count($paths);
-		$batchSize = 100;
+		$base = ChecksumSource::baseUrl($this->input->get('checksumsBaseUrl', '', 'raw'));
 
-		for ($i = 0; $i < $total; $i += $batchSize)
+		if ($base === null)
 		{
-			$query = $db->getQuery(true)
-				->insert($db->quoteName('#__panopticon_coresums'))
-				->columns([
-					$db->quoteName('path'),
-					$db->quoteName('checksum'),
-				]);
+			throw new \RuntimeException(
+				'No checksum source: an HTTPS base URL is required (checksums_source_missing).', 412
+			);
+		}
 
-			$batch = array_slice($paths, $i, $batchSize);
+		$checksums = ChecksumSource::decode($this->downloadChecksums($base . '/joomla/' . JVERSION . '/sha256_squash.json.gz'));
 
-			foreach ($batch as $path)
+		try
+		{
+			$db->transactionStart();
+
+			foreach (array_chunk($checksums, 100, true) as $batch)
 			{
-				$query->values($db->quote($path) . ', ' . $db->quote($checksums[$path]));
+				$query = $db->getQuery(true)
+					->insert($db->quoteName('#__panopticon_coresums'))
+					->columns([
+						$db->quoteName('path'),
+						$db->quoteName('checksum'),
+					]);
+
+				foreach ($batch as $path => $checksum)
+				{
+					$query->values($db->quote((string) $path) . ', ' . $db->quote($checksum));
+				}
+
+				$db->setQuery($query)->execute();
 			}
 
-			$db->setQuery($query)->execute();
+			$db->transactionCommit();
+		}
+		catch (\Throwable $e)
+		{
+			$db->transactionRollback();
+
+			throw new \RuntimeException('The checksum list could not be stored.', 500);
 		}
 
 		$this->app->setHeader('status', 200);
@@ -316,10 +303,61 @@ class CoreController extends ApiController
 		$this->app->close();
 	}
 
+	/**
+	 * Downloads over HTTPS only, redirects included, and stops at the size limit.
+	 */
+	private function downloadChecksums(string $url): string
+	{
+		$limit   = ChecksumSource::MAX_COMPRESSED;
+		$options = [
+			'transport.curl' => [
+				CURLOPT_PROTOCOLS        => CURLPROTO_HTTPS,
+				CURLOPT_REDIR_PROTOCOLS  => CURLPROTO_HTTPS,
+				CURLOPT_FOLLOWLOCATION   => true,
+				CURLOPT_MAXREDIRS        => 5,
+				CURLOPT_CONNECTTIMEOUT   => 10,
+				CURLOPT_TIMEOUT          => 60,
+				CURLOPT_NOPROGRESS       => false,
+				CURLOPT_PROGRESSFUNCTION => function ($handle, $downloadTotal, $downloaded) use ($limit) {
+					return $downloaded > $limit ? 1 : 0;
+				},
+			],
+		];
+
+		try
+		{
+			// Only the cURL transport honours these options.
+			$response = (new HttpFactory)->getHttp($options, 'curl')->get($url);
+		}
+		catch (\Throwable $e)
+		{
+			throw new \RuntimeException('The checksum list could not be downloaded.', 424);
+		}
+
+		if ($this->getResponseStatusCode($response) !== 200)
+		{
+			throw new \RuntimeException(
+				'The checksum list could not be downloaded (HTTP ' . $this->getResponseStatusCode($response) . ').', 424
+			);
+		}
+
+		return $this->getResponseBody($response);
+	}
+
 	public function stepChecksum()
 	{
 		$step = $this->input->getInt('step', 0);
 		$db   = Factory::getDbo();
+
+		$query = $db->getQuery(true)
+			->select('COUNT(*)')
+			->from($db->quoteName('#__panopticon_coresums'));
+
+		// An empty table would otherwise read as "no modified files".
+		if ((int) $db->setQuery($query)->loadResult() === 0)
+		{
+			throw new \RuntimeException('No checksum list has been prepared (checksums_not_prepared).', 412);
+		}
 
 		$startTime    = microtime(true);
 		$invalidFiles = [];
@@ -354,21 +392,7 @@ class CoreController extends ApiController
 				}
 
 				$expectedChecksum = $row->checksum;
-				$fullPath         = JPATH_ROOT . '/' . $path;
-				$actualChecksum   = '';
-
-				if (@is_file($fullPath))
-				{
-					$content = @file_get_contents($fullPath);
-
-					if ($content === false)
-					{
-						continue;
-					}
-
-					$content        = preg_replace('#[\n\r\t\s\v]+#ms', ' ', $content);
-					$actualChecksum = hash('sha256', $content);
-				}
+				$actualChecksum   = ChecksumSource::fileHash(JPATH_ROOT, $path);
 
 				if ($actualChecksum !== $expectedChecksum)
 				{

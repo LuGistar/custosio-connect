@@ -12,11 +12,11 @@
     <creationDate>##DATE##</creationDate>
     <packagename>panopticon</packagename>
     <version>##VERSION##</version>
-    <url>https://www.akeeba.com</url>
-    <packager>Akeeba Ltd</packager>
-    <packagerurl>https://www.akeeba.com</packagerurl>
+    <url>https://custosio.luluksa.de/</url>
+    <packager>Custosio</packager>
+    <packagerurl>https://custosio.luluksa.de/</packagerurl>
     <copyright>Copyright (c)2023-2025 Akeeba Ltd / Nicholas K. Dionysopoulos</copyright>
-    <license>GNU GPL v3 or later</license>
+    <license>GNU AGPL v3 or later</license>
     <description>PKG_PANOPTICON_XML_DESCRIPTION</description>
     <blockChildUninstall>true</blockChildUninstall>
 
@@ -39,8 +39,5 @@
     </languages>
 
     <scriptfile>script.panopticon.php</scriptfile>
-
-    <updateservers>
-        <server type="extension" priority="1" name="Akeeba Panopticon Connector for Joomla! 4 and later">https://cdn.akeeba.com/updates/pkg_panopticon.xml</server>
-    </updateservers>
+##UPDATESERVERS##
 </extension>

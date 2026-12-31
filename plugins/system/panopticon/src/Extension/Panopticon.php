@@ -7,7 +7,9 @@
 
 namespace Akeeba\Plugin\System\Panopticon\Extension;
 
+use Akeeba\Plugin\System\Panopticon\Library\ErrorReport;
 use Joomla\CMS\Application\CMSApplication;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\Database\DatabaseAwareInterface;
 use Joomla\Database\DatabaseAwareTrait;
@@ -18,16 +20,10 @@ use Throwable;
 defined('_JEXEC') || die;
 
 /**
- * Automatic snitching of plugins causing PHP Errors in the Joomla! API application.
+ * Records PHP Errors of the Joomla! API application which happen while serving a Panopticon request.
  *
- * Obligatory music video: https://www.youtube.com/watch?v=TSffz_bl6zo (you're welcome!)
- *
- * I had grown tired of people asking *me* to help them figure out why *someone else's* code was breaking their site's
- * API application when they were trying to link Panopticon with it, so I wrote this piece of code.
- *
- * This plugin will automatically intercept Error exceptions when it's a Panopticon request, it will identify the plugin
- * involved and print out its name, version, and developer contact information. The users can then contact the developer
- * with the broken plugin and let them know they need to fix their software. Why didn't I think of this earlier?
+ * The caller only learns that an error occurred; it is not necessarily authenticated. The error, the plugins involved
+ * and the stack trace go to the site's log for the site administrator, who can forward them to the plugin's developer.
  *
  * @since 1.0.6
  */
@@ -73,125 +69,83 @@ class Panopticon extends CMSPlugin implements SubscriberInterface, DatabaseAware
 		}
 
 		// Make sure this is a request coming from Panopticon
-		$userAgent = $app->getInput()->server->getString('HTTP_USER_AGENT');
+		$userAgent = (string) $app->getInput()->server->getString('HTTP_USER_AGENT');
 
 		if (strpos($userAgent, 'panopticon/') !== 0)
 		{
 			return;
 		}
 
+		$reference = bin2hex(random_bytes(6));
+
+		try
+		{
+			$this->logError($app, $reference, $error);
+		}
+		catch (Throwable $e)
+		{
+			@error_log('Custosio Connect: could not log API error ' . $reference);
+		}
+
 		// Set up the HTTP headers
-		header('Content-Type: text/plain');
+		header('Content-Type: text/plain; charset=utf-8');
 		header('X-Panopticon-Debug: enabled');
 		header('HTTP/1.1 500 Internal Server Error');
 
-		// Detect possibly offending plugins
-		$temp    = $error;
-		$plugins = [];
-
-		while ($temp !== null)
-		{
-			$plugins[] = $this->detectPluginsInError($temp);
-
-			$temp = $temp->getPrevious();
-		}
-
-		$plugins = array_filter($plugins);
-
-		// Show header;
-		$jVersion = JVERSION;
-		$phpVersion = PHP_VERSION;
-
 		echo <<< TEXT
- mmmmm  m    m mmmmm         mmmmmm                            
- #   "# #    # #   "#        #       m mm   m mm   mmm    m mm 
- #mmm#" #mmmm# #mmm#"        #mmmmm  #"  "  #"  " #" "#   #"  "
- #      #    # #             #       #      #     #   #   #    
- #      #    # #             #mmmmm  #      #     "#m#"   #    
-
-========================================================================================================================
-
 Your site experienced a PHP error while trying to serve the API application. This usually means that a third party
-plugin is written incorrectly, breaking Joomla's API application. In other words, the plugin in question is incompatible
-with Joomla! $jVersion and/or PHP $phpVersion.
+plugin is incompatible with this version of Joomla! or PHP.
+
+The details are not shown here. A site administrator can find them in the log file plg_system_panopticon.php in the
+site's log folder.
+
+Reference: $reference
 
 TEXT;
-
-		if (!empty($plugins))
-		{
-			echo <<< TEXT
-
-The following plugin(s) have been automatically identified as involved in this error condition:
-
-
-TEXT;
-			echo implode(sprintf("\n%s\n", str_repeat('-', 120)), $plugins) . "\n";
-		}
-		else
-		{
-			echo <<< TEXT
-
-We could not automatically identify the plugins involved in this error condition. We are either unable to parse the
-debugging information, or the plugins involved are missing some information necessary to identify them. The detailed
-error information below, however, can help a developer identify the offending plugin.
-
-TEXT;
-		}
-
-		echo <<< TEXT
-
-Please remember that you MUST contact the offending plugin's developer, NOT the developers of Akeeba Panopticon. We can
-not fix problems in third party code. Remember to include this text in its entirety, *especially* the Detailed
-Information below, when asking the plugin's developer for support.
-
-========================================================================================================================
-
-DETAILED INFORMATION
-------------------------------------------------------------------------------------------------------------------------
-
-
-TEXT;
-
-		// Show debug backtrace
-		/** @var \Error $error */
-		while ($error !== null)
-		{
-			$file  = $this->replaceSiteRoot($error->getFile());
-			$trace = $this->replaceSiteRoot($error->getTraceAsString());
-			echo <<< TEXT
-{$error->getMessage()}
-in {$file}({$error->getLine()})
-
-{$trace}
-
-------------------------------------------------------------------------------------------------------------------------
-
-TEXT;
-
-			$error = $error->getPrevious();
-		}
 
 		$app->close(500);
 	}
 
 	/**
-	 * Replaces the site root path in a given string with the placeholder '[SITE_ROOT]'.
+	 * Writes the error, without stack trace arguments and credentials, to the site's log.
 	 *
-	 * @param   string  $string  The input string to replace the site root path in.
-	 *
-	 * @return  string  The resulting string with the site root path replaced by '[SITE_ROOT]'.
-	 * @since   1.1.5
+	 * @since   1.2.3
 	 */
-	private function replaceSiteRoot(string $string): string
+	private function logError(CMSApplication $app, string $reference, Throwable $error): void
 	{
-		$siteRoot = JPATH_ROOT;
+		$secrets = [];
 
-		if (empty($siteRoot) || $siteRoot === '/')
+		foreach (['password', 'secret', 'smtppass', 'ftp_pass', 'proxy_pass', 'redis_server_auth'] as $key)
 		{
-			return $string;
+			$secrets[] = (string) $app->get($key, '');
 		}
 
-		return str_replace($siteRoot, '[SITE_ROOT]', $string);
+		$text = ErrorReport::format($error, JPATH_ROOT, $secrets);
+
+		// Naming the plugins is a convenience; it must not prevent logging.
+		try
+		{
+			$plugins = [];
+
+			for ($temp = $error, $depth = 0; $temp !== null && $depth < ErrorReport::MAX_CHAIN; $temp = $temp->getPrevious(), $depth++)
+			{
+				$plugins[] = $this->detectPluginsInError($app, $temp);
+			}
+
+			$plugins = array_unique(array_filter($plugins));
+
+			if (!empty($plugins))
+			{
+				$text = "Plugin(s) involved:\n" . implode("\n", $plugins) . "\n" . $text;
+			}
+		}
+		catch (Throwable $e)
+		{
+			// Ignore.
+		}
+
+		Log::addLogger(['text_file' => 'plg_system_panopticon.php'], Log::ALL, ['plg_system_panopticon']);
+		Log::add("API error $reference\n$text", Log::ERROR, 'plg_system_panopticon');
 	}
 
 	/**
@@ -203,21 +157,25 @@ TEXT;
 	 *                       occurred. Returns `null` if the error does not belong to any plugin.
 	 * @since   1.0.6
 	 */
-	private function detectPluginsInError(Throwable $e): ?string
+	private function detectPluginsInError(CMSApplication $app, Throwable $e): ?string
 	{
-		$text = sprintf("#0 %s(%s)\n", $e->getFile(), $e->getLine());
-		$text .= $e->getTraceAsString();
-		$text = $this->replaceSiteRoot($text);
+		$files = [$e->getFile()];
 
-		$lines = explode("\n", $text);
+		foreach ($e->getTrace() as $frame)
+		{
+			$files[] = $frame['file'] ?? '';
+		}
+
 		$folder = null;
 		$plugin = null;
 
-		foreach ($lines as $line)
-		{
-			$line = str_replace('\\', '/', $line);
+		$root = str_replace('\\', '/', JPATH_ROOT);
 
-			if (preg_match('@^#\d+\s+\[SITE_ROOT]/plugins/([a-z_.\-]+)/([^/]+)/.*@i', $line, $matches) === 0)
+		foreach ($files as $file)
+		{
+			$file = str_replace([str_replace('/', '\\', $root), '\\'], [$root, '/'], $file);
+
+			if (preg_match('@^' . preg_quote($root, '@') . '/plugins/([a-z_.\-]+)/([^/]+)/@i', $file, $matches) !== 1)
 			{
 				continue;
 			}
@@ -266,7 +224,7 @@ TEXT;
 				return null;
 			}
 
-			$lang = $this->getApplication()->getLanguage();
+			$lang = $app->getLanguage();
 			$lang->load(
 				sprintf('plg_%s_%s', $folder, $plugin),
 				JPATH_ADMINISTRATOR,
@@ -279,15 +237,10 @@ TEXT;
 			$authorEmail = $manifest['authorEmail'] ?? '(no information)';
 			$authorUrl   = $manifest['authorUrl'] ?? '(no information)';
 
-			return <<< TEXT
-Plugin        : $name
-Version       : $version
-Folder        : $folder
-Element       : $plugin
-Author        : $author
-Author Email  : $authorEmail
-Author URL    : $authorUrl
-TEXT;
+			return ErrorReport::sanitise(
+				"Plugin: $name; version: $version; folder: $folder; element: $plugin; author: $author; "
+				. "author email: $authorEmail; author URL: $authorUrl"
+			);
 		}
 
 		return null;

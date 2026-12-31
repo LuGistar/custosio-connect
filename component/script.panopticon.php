@@ -28,6 +28,17 @@ class Pkg_panopticonInstallerScript extends InstallerScript
 	protected $minimumJoomla = '4.0.0';
 
 	/**
+	 * The update server addresses which released upstream packages declared (1.0.0 to 1.0.7, and 1.0.8 to 1.2.2).
+	 *
+	 * @var   string[]
+	 * @since 1.2.3
+	 */
+	private const UPSTREAM_UPDATE_SITES = [
+		'https://akeeba-cdn.s3.amazonaws.com/updates/pkg_panopticon.xml',
+		'https://cdn.akeeba.com/updates/pkg_panopticon.xml',
+	];
+
+	/**
 	 * The first PHP version we do NOT support.
 	 *
 	 * This is deliberately one minor version above the highest version we support, so that we never have to guess how
@@ -80,7 +91,7 @@ class Pkg_panopticonInstallerScript extends InstallerScript
 		{
 			$app->enqueueMessage(
 				sprintf(
-					'Akeeba Panopticon Connector cannot be installed. It supports PHP versions up to, but not '
+					'Custosio Connect cannot be installed. It supports PHP versions up to, but not '
 					. 'including, PHP %s. This site is running PHP %s.',
 					$this->maximumPhp,
 					PHP_VERSION
@@ -95,7 +106,7 @@ class Pkg_panopticonInstallerScript extends InstallerScript
 		{
 			$app->enqueueMessage(
 				sprintf(
-					'Akeeba Panopticon Connector cannot be installed. It supports Joomla! versions up to, but not '
+					'Custosio Connect cannot be installed. It supports Joomla! versions up to, but not '
 					. 'including, Joomla! %s. This site is running Joomla! %s.',
 					$this->maximumJoomla,
 					JVERSION
@@ -128,6 +139,19 @@ class Pkg_panopticonInstallerScript extends InstallerScript
 			return true;
 		}
 
+		try
+		{
+			$this->removeUpstreamUpdateSites();
+		}
+		catch (Throwable $e)
+		{
+			Factory::getApplication()->enqueueMessage(
+				'The update site of the upstream Akeeba Panopticon Connector package could not be removed. Please '
+				. 'remove it manually under System, Update Sites.',
+				'warning'
+			);
+		}
+
 		$model = $this->getUpgradeModel();
 
 		if (empty($model))
@@ -138,6 +162,123 @@ class Pkg_panopticonInstallerScript extends InstallerScript
 		return $model->postflight($type, $parent);
 	}
 
+
+	/**
+	 * Joomla! keeps the update site of a package which no longer declares one, so an installation upgraded from the
+	 * upstream package would still be offered upstream packages.
+	 *
+	 * Only this package's link to one of the known addresses is removed. The update site record itself stays if another
+	 * extension uses it. Records with a known address which no extension is linked to are removed as well. Either all
+	 * of this happens or nothing.
+	 *
+	 * @return  void
+	 * @since   1.2.3
+	 */
+	private function removeUpstreamUpdateSites(): void
+	{
+		$db = $this->dbo;
+		$db->transactionStart();
+
+		try
+		{
+			$this->unlinkUpstreamUpdateSites($db);
+			$this->removeOrphanedUpstreamUpdateSites($db);
+			$db->transactionCommit();
+		}
+		catch (Throwable $e)
+		{
+			$db->transactionRollback();
+
+			throw $e;
+		}
+	}
+
+	private function unlinkUpstreamUpdateSites($db): void
+	{
+		$query = $db->getQuery(true)
+			->select($db->quoteName('extension_id'))
+			->from($db->quoteName('#__extensions'))
+			->where($db->quoteName('type') . ' = ' . $db->quote('package'))
+			->where($db->quoteName('element') . ' = ' . $db->quote('pkg_panopticon'));
+		$eid   = (int) $db->setQuery($query)->loadResult();
+
+		if ($eid <= 0)
+		{
+			return;
+		}
+
+		$query = $db->getQuery(true)
+			->select([$db->quoteName('us.update_site_id'), $db->quoteName('us.location')])
+			->from($db->quoteName('#__update_sites', 'us'))
+			->join(
+				'INNER',
+				$db->quoteName('#__update_sites_extensions', 'map'),
+				$db->quoteName('map.update_site_id') . ' = ' . $db->quoteName('us.update_site_id')
+			)
+			->where($db->quoteName('map.extension_id') . ' = ' . $eid);
+
+		foreach ($db->setQuery($query)->loadObjectList() ?: [] as $site)
+		{
+			// Compared here, not in SQL: the database collation may ignore case.
+			if (!in_array($site->location, self::UPSTREAM_UPDATE_SITES, true))
+			{
+				continue;
+			}
+
+			$siteId = (int) $site->update_site_id;
+
+			foreach (['#__updates', '#__update_sites_extensions'] as $table)
+			{
+				$query = $db->getQuery(true)
+					->delete($db->quoteName($table))
+					->where($db->quoteName('update_site_id') . ' = ' . $siteId)
+					->where($db->quoteName('extension_id') . ' = ' . $eid);
+				$db->setQuery($query)->execute();
+			}
+
+			$query = $db->getQuery(true)
+				->select('COUNT(*)')
+				->from($db->quoteName('#__update_sites_extensions'))
+				->where($db->quoteName('update_site_id') . ' = ' . $siteId);
+
+			if ((int) $db->setQuery($query)->loadResult() === 0)
+			{
+				$this->deleteUpdateSite($db, $siteId);
+			}
+		}
+	}
+
+	private function removeOrphanedUpstreamUpdateSites($db): void
+	{
+		$query = $db->getQuery(true)
+			->select([$db->quoteName('us.update_site_id'), $db->quoteName('us.location')])
+			->from($db->quoteName('#__update_sites', 'us'))
+			->join(
+				'LEFT',
+				$db->quoteName('#__update_sites_extensions', 'map'),
+				$db->quoteName('map.update_site_id') . ' = ' . $db->quoteName('us.update_site_id')
+			)
+			->where($db->quoteName('map.extension_id') . ' IS NULL');
+
+		foreach ($db->setQuery($query)->loadObjectList() ?: [] as $site)
+		{
+			if (in_array($site->location, self::UPSTREAM_UPDATE_SITES, true))
+			{
+				$this->deleteUpdateSite($db, (int) $site->update_site_id);
+			}
+		}
+	}
+
+	private function deleteUpdateSite($db, int $siteId): void
+	{
+		foreach (['#__updates', '#__update_sites'] as $table)
+		{
+			$query = $db->getQuery(true)
+				->delete($db->quoteName($table))
+				->where($db->quoteName('update_site_id') . ' = ' . $siteId);
+			$db->setQuery($query)->execute();
+		}
+	}
 
 	/**
 	 * Set the database object from the installation adapter, if possible

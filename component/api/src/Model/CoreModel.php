@@ -10,7 +10,10 @@ namespace Akeeba\Component\Panopticon\Api\Model;
 defined('_JEXEC') || die;
 
 use Akeeba\Component\Panopticon\Api\Library\ChunkedDownloadFile;
+use Akeeba\Component\Panopticon\Api\Library\CoreUpdateOrigin;
+use Akeeba\Component\Panopticon\Api\Library\PackageChecksum;
 use Akeeba\Component\Panopticon\Api\Library\ServerInfo;
+use Akeeba\Component\Panopticon\Api\Library\UpdatePackageFile;
 use Akeeba\Component\Panopticon\Api\Library\VersionStability;
 use Akeeba\Component\Panopticon\Api\Mixin\HttpResponseCompatibilityTrait;
 use Exception;
@@ -61,6 +64,19 @@ class CoreModel extends UpdateModel
 		}
 
 		return null;
+	}
+
+	/**
+	 * Reads the update information of the core update site.
+	 *
+	 * @return  array
+	 * @since   1.2.3
+	 */
+	public function getUpdateInformation()
+	{
+		$this->discardForeignCoreUpdates();
+
+		return parent::getUpdateInformation();
 	}
 
 	public function getJoomlaUpdateInfo(bool $force = false): object
@@ -156,10 +172,15 @@ class CoreModel extends UpdateModel
 			$this->forceCoreUpdateRefresh();
 		}
 
+		// Keep records of the core update site only, before and after the check.
+		$db = method_exists($this, 'getDatabase') ? $this->getDatabase() : $this->getDbo();
+		CoreUpdateOrigin::discardForeignUpdates($db);
+
 		// This populates the #__updates table records, if necessary
 		Updater::getInstance()->findUpdates($eid, $cacheTimeout, $minimumStability, true);
 
-		$db    = method_exists($this, 'getDatabase') ? $this->getDatabase() : $this->getDbo();
+		CoreUpdateOrigin::discardForeignUpdates($db);
+
 		$query = $db->getQuery(true)
 			->select(
 				$db->quoteName(
@@ -367,36 +388,31 @@ class CoreModel extends UpdateModel
 	 */
 	public function createUpdateFile($basename = null): bool
 	{
+		$app     = Factory::getApplication();
+		$tempdir = (string) $app->get('tmp_path');
+
+		// If the package name is not specified, get it from the update info.
+		if ($basename === null || $basename === '')
+		{
+			$updateInfo = $this->getUpdateInformation();
+			$packageURL = $updateInfo['object']->downloadurl->_data ?? '';
+			$basename   = UpdatePackageFile::nameFromUrl((string) $packageURL);
+		}
+
+		// Reject unusable names before anything is triggered, stored or written.
+		$file = UpdatePackageFile::assertPath($basename, $tempdir);
+
 		// Load overrides plugin.
 		PluginHelper::importPlugin('installer');
 
 		// Get a password
 		$password = UserHelper::genRandomPassword(32);
-		$app      = Factory::getApplication();
 
 		// Trigger event before joomla update.
 		$app->triggerEvent('onJoomlaBeforeUpdate');
 
 		// Get the absolute path to site's root.
 		$siteroot = JPATH_SITE;
-
-		// If the package name is not specified, get it from the update info.
-		if (empty($basename))
-		{
-			$updateInfo = $this->getUpdateInformation();
-			$packageURL = $updateInfo['object']->downloadurl->_data;
-			$basename   = basename($packageURL);
-		}
-
-		if (empty($basename))
-		{
-			throw new RuntimeException('The update package\'s file name cannot be determined automatically.', 400);
-		}
-
-		// Get the package name.
-		$config  = $app->getConfig();
-		$tempdir = $config->get('tmp_path');
-		$file    = $tempdir . '/' . $basename;
 
 		$filesize = @filesize($file);
 		$this->setState('password', $password);
@@ -405,45 +421,9 @@ class CoreModel extends UpdateModel
 		$app->setUserState('com_joomlaupdate.password', $password);
 		$app->setUserState('com_joomlaupdate.filesize', $filesize);
 
-		if (version_compare(JVERSION, '4.0.4', 'lt'))
-		{
-			$data = "<?php\ndefined('_AKEEBA_RESTORATION') or die('Restricted access');\n";
-			$data .= '$restoration_setup = array(' . "\n";
-			$data .= <<<ENDDATA
-	'kickstart.security.password' => '$password',
-	'kickstart.tuning.max_exec_time' => '5',
-	'kickstart.tuning.run_time_bias' => '75',
-	'kickstart.tuning.min_exec_time' => '0',
-	'kickstart.procengine' => 'direct',
-	'kickstart.setup.sourcefile' => '$file',
-	'kickstart.setup.destdir' => '$siteroot',
-	'kickstart.setup.restoreperms' => '0',
-	'kickstart.setup.filetype' => 'zip',
-	'kickstart.setup.dryrun' => '0',
-	'kickstart.setup.renamefiles' => array(),
-	'kickstart.setup.postrenamefiles' => false
-ENDDATA;
-
-			$data .= ');';
-
-			$configpath = JPATH_ADMINISTRATOR . '/components/com_joomlaupdate/restoration.php';
-		}
-		else
-		{
-			$data = "<?php\ndefined('_JOOMLA_UPDATE') or die('Restricted access');\n";
-			$data .= '$extractionSetup = [' . "\n";
-			$data .= <<<ENDDATA
-	'security.password' => '$password',
-	'setup.sourcefile' => '$file',
-	'setup.destdir' => '$siteroot',
-ENDDATA;
-
-			$data .= '];';
-
-			// Remove the old file, if it's there...
-			$configpath = JPATH_ADMINISTRATOR . '/components/com_joomlaupdate/update.php';
-		}
-
+		$legacy     = version_compare(JVERSION, '4.0.4', 'lt');
+		$data       = UpdatePackageFile::extractionConfig($password, $file, $siteroot, $legacy);
+		$configpath = JPATH_ADMINISTRATOR . '/components/com_joomlaupdate/' . ($legacy ? 'restoration.php' : 'update.php');
 
 		if (is_file($configpath))
 		{
@@ -526,11 +506,25 @@ ENDDATA;
 
 		// Remove the update package.
 		$tempdir = $app->get('tmp_path');
-		$file    = $app->getUserState('com_joomlaupdate.file', null) ?: $this->getZipFilenameFromPasswordFile();
+		$file    = $app->getUserState('com_joomlaupdate.file', null)
+			// The password file holds the full path of the package.
+			?: basename((string) $this->getZipFilenameFromPasswordFile());
 
 		if (!empty($file))
 		{
-			File::delete($tempdir . '/' . $file);
+			try
+			{
+				$path = UpdatePackageFile::assertPath($file, (string) $tempdir);
+
+				if (is_file($path))
+				{
+					File::delete($path);
+				}
+			}
+			catch (RuntimeException $e)
+			{
+				// Not a package file in the temporary directory: leave it alone.
+			}
 		}
 
 		// Remove the update.php file used in Joomla 4.0.3 and later.
@@ -569,7 +563,7 @@ ENDDATA;
 
 	/**
 	 * @return array{basename:string|false, url:string|null, size:int, offset:int, chunk_index:int, done:bool, error:
-	 *                                      string|null}
+	 *                                      string|null, check?:bool|null}
 	 * @throws Exception
 	 * @since  1.0.0
 	 */
@@ -587,6 +581,20 @@ ENDDATA;
 		$totalStart = microtime(true);
 
 		$url        = $this->getState('download.url') ?: $this->getURLForChunkedDownloads();
+		$basename   = false;
+
+		if (!empty($url))
+		{
+			if (!preg_match('#\Ahttps?://#i', $url))
+			{
+				throw new RuntimeException('Invalid update package URL.', 400);
+			}
+
+			// Throws before anything is written if the name or the target file is not acceptable.
+			$basename = UpdatePackageFile::nameFromUrl($url);
+			UpdatePackageFile::assertPath($basename, (string) Factory::getApplication()->get('tmp_path'));
+		}
+
 		$size       = $this->getState('download.size')
 			?: call_user_func(
 				function (?string $url) {
@@ -637,8 +645,6 @@ ENDDATA;
 		$chunkIndex = (int) $this->getState('download.chunk_index') ?: 1;
 		$maxTime    = (float) $this->getState('download.max_time', 10);
 		$chunkIndex = max(0, min($chunkIndex, count($chunkSizes) - 1));
-		$basename   = empty($url) ? false : basename($url);
-
 		$result = [
 			'basename'    => $basename,
 			'url'         => $url,
@@ -658,9 +664,6 @@ ENDDATA;
 
 		// Update the timer
 		$totalElapsed = microtime(true) - $totalStart;
-
-		// Update the basename
-		$result['basename'] = basename($url);
 
 		// Create an HTTP client
 		$version    = new Version;
@@ -852,12 +855,125 @@ ENDDATA;
 
 		@fclose($fp);
 
+		// A finished download is compared with the size and hashes of the update source. NULL: no hash is known.
+		// TUF metadata always has hashes, so having none there means they could not be read: that is a failure.
+		if ($result['done'] && $result['error'] === null)
+		{
+			$result['check'] = PackageChecksum::verify($outFile, (int) $size, $this->getUpdatePackageHashes())
+				?? ($this->isTufUpdateSource() ? false : null);
+
+			// A rejected package must not be reused: Joomla! keeps a file which already exists.
+			if ($result['check'] === false)
+			{
+				@unlink($outFile);
+			}
+		}
+
 		if (self::DEBUG_CHUNKED_DOWNLOAD)
 		{
 			$result['debug'] = $debug;
 		}
 
 		return $result;
+	}
+
+	/**
+	 * The hashes the update source advertises for the core update package, as Joomla!'s own download checks them.
+	 *
+	 * Joomla! fills these properties from the TUF metadata (5.1 and later) or from the XML feed.
+	 *
+	 * @return  array<string,string>  Algorithm => digest; empty when none is known.
+	 * @since   1.2.3
+	 */
+	private function getUpdatePackageHashes(): array
+	{
+		try
+		{
+			$object = $this->getUpdateInformation()['object'] ?? null;
+		}
+		catch (Throwable $e)
+		{
+			return [];
+		}
+
+		$hashes = [];
+
+		foreach (PackageChecksum::ALGORITHMS as $algorithm)
+		{
+			$hashes[$algorithm] = (string) ($object->$algorithm->_data ?? '');
+		}
+
+		return array_filter($hashes);
+	}
+
+	/**
+	 * Does the core update come from a TUF repository? Joomla! 5.1 and later decide this by the address of the update
+	 * record, see UpdateModel::getUpdateInformation(). Without a record the type of the core update site tells; when
+	 * neither can be read, assume TUF.
+	 *
+	 * @return  bool
+	 * @since   1.2.3
+	 */
+	private function isTufUpdateSource(): bool
+	{
+		if (version_compare(JVERSION, '5.1.0', '<'))
+		{
+			return false;
+		}
+
+		try
+		{
+			$eid   = $this->getCoreExtensionID();
+			$db    = $this->getDatabase();
+			$this->discardForeignCoreUpdates();
+			$query = $db->getQuery(true)
+				->select($db->quoteName('detailsurl'))
+				->from($db->quoteName('#__updates'))
+				->where($db->quoteName('extension_id') . ' = :id')
+				->bind(':id', $eid, ParameterType::INTEGER);
+			$url   = (string) $db->setQuery($query)->loadResult();
+
+			if ($url !== '')
+			{
+				return pathinfo($url, PATHINFO_EXTENSION) !== 'xml';
+			}
+
+			$query = $db->getQuery(true)
+				->select($db->quoteName('s.type'))
+				->from($db->quoteName('#__update_sites', 's'))
+				->join(
+					'INNER', $db->quoteName('#__update_sites_extensions', 'm'),
+					$db->quoteName('m.update_site_id') . ' = ' . $db->quoteName('s.update_site_id')
+				)
+				->where($db->quoteName('m.extension_id') . ' = :id')
+				->bind(':id', $eid, ParameterType::INTEGER);
+
+			return $db->setQuery($query)->loadResult() !== 'collection';
+		}
+		catch (Throwable $e)
+		{
+			return true;
+		}
+	}
+
+	/**
+	 * Keeps records of the core update site only, before one is read.
+	 *
+	 * @return  void
+	 * @since   1.2.3
+	 */
+	private function discardForeignCoreUpdates(): void
+	{
+		$db = method_exists($this, 'getDatabase') ? $this->getDatabase() : $this->getDbo();
+
+		if (!CoreUpdateOrigin::discardForeignUpdates($db))
+		{
+			return;
+		}
+
+		// Refresh the core update site.
+		$this->refreshUpdates();
+		CoreUpdateOrigin::discardForeignUpdates($db);
 	}
 
 	private function getURLForChunkedDownloads(): ?string
@@ -887,6 +1003,7 @@ ENDDATA;
 		// Fetch the update information from the database.
 		$id    = ExtensionHelper::getExtensionRecord('joomla', 'file')->extension_id;
 		$db    = version_compare(JVERSION, '4.2.0', 'lt') ? $this->getDbo() : $this->getDatabase();
+		$this->discardForeignCoreUpdates();
 		$query = $db->getQuery(true)
 			->select('*')
 			->from($db->quoteName('#__updates'))
@@ -1223,7 +1340,7 @@ ENDDATA;
 		$ret->admindir               = $registry->get('adminlogindir', 'administrator') ?: 'administrator';
 		$ret->awayschedule->timezone = Factory::getApplication()->get('offset', 'UTC');
 		$ret->awayschedule->from     = $registry->get('awayschedule_from') ?: null;
-		$ret->awayschedule->to       = $registry->get('awayschedule_from') ?: null;
+		$ret->awayschedule->to       = $registry->get('awayschedule_to') ?: null;
 
 		return $ret;
 	}
