@@ -1,0 +1,38 @@
+# path <TAB> occurrences <TAB> trimmed line <TAB> reason
+# sha256 <TAB> path <TAB> hash of the whole unchanged file <TAB> reason
+sha256	AGENTS.upstream.md	98995d9d28b57647f157fb1820c10ed8cf60db423d3c9352b4fd9c12b7280a3e	original upstream agent guidance, preserved
+README.md	1	Custosio Connect is based on the [Akeeba Panopticon Connector](https://github.com/getpanopticon/panopticon-connector) by Akeeba Ltd.	attribution link
+composer.json	1	"homepage": "https://github.com/getpanopticon/panopticon-connector",	upstream package metadata
+scripts/build/compare-upstream.php	1	fn($s) => preg_replace('#\n    <updateservers>.*?</updateservers>\n#s', '', $manifest($s)),	rule which describes the removal
+tests/README.md	1	| **Integration** | `phpunit-integration.xml` | Drives the real REST API over HTTP against a freshly-installed Joomla on a Dockerised LAMP stack, for every Joomla:PHP pair in the matrix (Joomla 4.4, 5.4 and 6). | Docker, `phing`, the sibling `../buildfiles` repo with its Composer dependencies installed, and `unzip`. |	upstream test harness, replaced separately (C3)
+tests/README.md	1	2. For each requested Joomla major, uses `getcms` from `../buildfiles` to resolve and download the **latest stable** version (cached both in `tests/integration/inbox/` and getcms's shared cache), extracts into the web root, and installs it via Joomla's CLI installer (`installation/joomla.php install`, adding `--public-folder` for Joomla ≥ 5).	upstream test harness, replaced separately (C3)
+tests/README.md	1	The Joomla:PHP pairs come from the shared `../buildfiles/docker/e2e/matrix` (Joomla 5.4 and 6), plus Joomla 4.4 from	upstream test harness, replaced separately (C3)
+tests/README.md	1	The harness uses the shared remote runner of `../buildfiles` (see "Remote E2E hosts" in its `README.md`). When a remote	upstream test harness, replaced separately (C3)
+tests/integration/docker/env.dist	1	# Joomla:PHP pairs under test are committed in ../../../../buildfiles/docker/e2e/matrix (shared by	upstream test harness, replaced separately (C3)
+tests/integration/docker/matrix.env	1	# Extra Joomla/PHP environments for the Panopticon Connector, on top of buildfiles/docker/e2e/matrix.	upstream test harness, replaced separately (C3)
+tests/integration/docker/matrix.env	1	# checkout tests the same thing, and the shared pairs still come from buildfiles.	upstream test harness, replaced separately (C3)
+tests/integration/lib.sh	1	#   acquire_joomla WANT             - buildfiles' joomla_try_acquire; sets	upstream test harness, replaced separately (C3)
+tests/integration/lib.sh	1	local library="${REPO_ROOT}/../buildfiles/docker/e2e/joomla/acquire.sh"	upstream test harness, replaced separately (C3)
+tests/integration/lib.sh	1	[ -f "${library}" ] || die "${library} not found. Update the akeeba/buildfiles checkout next to this repository."	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	# ../../../buildfiles/README.md.	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	# JOOMLA_MATRIX is committed, not configured: see ../../../buildfiles/docker/e2e/matrix, extended by	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	E2E_REMOTE_SH="${REPO_ROOT}/../buildfiles/docker/e2e/remote.sh"	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	# A nested linked worktree has no ../buildfiles of its own: use the one next to the main repository.	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	[ -f "${E2E_REMOTE_SH}" ] || E2E_REMOTE_SH="$(dirname "$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir)")/../buildfiles/docker/e2e/remote.sh"	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	[ -f "${E2E_REMOTE_SH}" ] || die "buildfiles not found. Check out akeeba/buildfiles next to this repository."	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	# The Joomla/PHP versions under test are committed, not configured: the shared matrix in buildfiles	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	E2E_MATRIX="${REPO_ROOT}/../buildfiles/docker/e2e/matrix"	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	[ -f "${E2E_MATRIX}" ] || die "${E2E_MATRIX} not found. Check out akeeba/buildfiles next to this repository."	upstream test harness, replaced separately (C3)
+tests/integration/run-tests.sh	1	command -v phing >/dev/null 2>&1 || die "phing is not on PATH (needed to build the connector). It requires the sibling ../buildfiles checkout."	upstream test harness, replaced separately (C3)
+component/script.panopticon.php	1	'https://cdn.akeeba.com/updates/pkg_panopticon.xml',	removal target of the upgrade step
+pkg:script.panopticon.php	1	'https://cdn.akeeba.com/updates/pkg_panopticon.xml',	removal target of the upgrade step
+tests/joomla/check.php	1	. '<updateservers><server type="extension">' . HOST . "/pnptc/$element.xml</server></updateservers></extension>",	local update server of the lab fixture
+tests/joomla/check.php	1	const LEGACY_CDN = 'https://cdn.akeeba.com/updates/pkg_panopticon.xml';	expected removal target in the lab
+tests/joomla/check.php	1	check('C6 no request to the former fallback', !str_contains($log, 'getpanopticon.com'));	test lab only: proves that the former checksum fallback is never contacted
+tests/joomla/run.sh	1	--network-alias sums.test --network-alias untrusted.test --network-alias getpanopticon.com --tmpfs /var/www/html --tmpfs /app \	test lab only: proves that the former checksum fallback is never contacted
+tests/joomla/tls.sh	1	printf 'subjectAltName=DNS:sums.test,DNS:getpanopticon.com\nbasicConstraints=CA:FALSE\n' > ext	test lab only: proves that the former checksum fallback is never contacted
+tests/joomla/tls.sh	1	ServerAlias getpanopticon.com	test lab only: proves that the former checksum fallback is never contacted
+scripts/build/feed.php	1	return '<updateservers><server type="extension" priority="1" name="Custosio Connect">'	the only update server declaration the build may write
+scripts/build/verify-selftest.php	1	['1.3.0', 'https://cdn.akeeba.com/updates', 'test', 'upstream address'],	negative test: upstream feed base must be refused
+tests/joomla/run.sh	1	--network-alias cdn.akeeba.com --network-alias akeeba-cdn.s3.amazonaws.com --network-alias github.com \	test lab only: proves that the upstream update hosts are not contacted after the update
+tests/joomla/tls.sh	1	printf 'subjectAltName=DNS:updates.test,DNS:cdn.akeeba.com,DNS:akeeba-cdn.s3.amazonaws.com' > upd.ext	test lab only: proves that the upstream update hosts are not contacted after the update
