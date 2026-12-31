@@ -1,13 +1,14 @@
-# Akeeba Panopticon Connector for Joomla! 4, 5, and 6
+# Custosio Connect for Joomla!
 
-**THIS PROJECT HAS BEEN DISCONTINUED**
+> **This is an unofficial community fork. It is not affiliated with, endorsed by, or supported by Akeeba Ltd.**
+>
+> The upstream Akeeba Panopticon and its connectors have been discontinued by their authors. Please do not contact Akeeba Ltd about this fork; see [SECURITY.md](SECURITY.md) for security reports. Released packages are on the [releases page of this repository](https://github.com/LuGistar/custosio-connect/releases) and take their updates from `updates.luluksa.de`. Test builds made from this source are not releases.
 
-[Akeeba Panopticon](https://github.com/getpanopticon/panopticon) has been discontinued, and so has this connector. It is no longer developed or supported. Its repository is being archived. Emails about it will go unanswered, and tickets will be closed without a reply.
+Custosio Connect is based on the [Akeeba Panopticon Connector](https://github.com/getpanopticon/panopticon-connector) by Akeeba Ltd.
 
-Allows you to connect Joomla 4.x, 5.x, and 6.x sites to [Akeeba Panopticon](https://github.com/getpanopticon/panopticon).
+It connects a Joomla site to [Custosio](https://custosio.luluksa.de/), a self-hosted tool to manage several CMS sites. Licence and origin: [NOTICE.md](NOTICE.md).
 
-> [!IMPORTANT]
-> Developing and maintaining world-class software is neither easy nor free. The development of this software is subsidised by sales of our commercial offerings. If you like this software and would like to see it maintained in the future, please consider [purchasing a subscription](https://www.akeeba.com/subscribe.html) to one of our commercial offerings. _Thank you!_
+The extension elements, the API routes, the database table and the console command keep the name `panopticon` for compatibility. Upgrading from the original connector 1.2.2 replaces it; do not uninstall it first.
 
 ## Requirements
 
@@ -18,29 +19,15 @@ Allows you to connect Joomla 4.x, 5.x, and 6.x sites to [Akeeba Panopticon](http
 
 ## Build instructions
 
-Check out this repository and Akeeba Build Tools — Public Packager using the following directory names:
-
-- `panopticon-connector` This repository.
-- `buildfiles` [Akeeba Build Tools — Public Packager](https://github.com/akeeba/buildfiles-public)
-- `build.properties` A file created as per the instructions in `buildfiles/README.md`
-
-Then:
-
-```bash
-cd panopticon-connector
-composer install
-phing git
-```
-
-The generated package is under `panopticon-connector/release`.
+See [docs/fork/BUILD.md](docs/fork/BUILD.md). The build needs Git, Docker and a local build image; it does not use Phing or the Akeeba Build Tools.
 
 ## Configuration
 
 ### Allow Remote Extension Installation
 
-The connector includes an option to allow or disallow remote extension installation from Panopticon. This option is found in the component's Options page (Components > Panopticon > Options).
+The connector includes an option to allow or disallow remote extension installation from Custosio. This option is found in the component's Options page (Components > Custosio Connect > Options).
 
-When set to **Yes** (the default), Panopticon can remotely install extensions on the site using the mass extension installation feature. When set to **No**, the site will refuse remote installation requests and report the status as "Disabled" in the installation summary.
+When set to **Yes** (the default), Custosio can remotely install extensions on the site using the mass extension installation feature. When set to **No**, the site will refuse remote installation requests and report the status as "Disabled" in the installation summary.
 
 ## License
 

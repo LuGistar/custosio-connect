@@ -1,3 +1,12 @@
+# Custosio Connect 1.3.0-beta.1
+
+First version of the independent community fork, based on Akeeba Panopticon Connector 1.2.2.
+
+* ‼️ New name: Custosio Connect. Elements, API routes, database table and console command are unchanged, so the upgrade keeps settings and token
+* ‼️ Needs a central application which recognises the connector independently of its display name
+* ✏️ Own update channel; the update site of the original package is removed on upgrade
+* 🐞 Fixes to the core update, the file integrity check and the update information; see `docs/fork/OPEN.md`
+
 # Akeeba Panopticon Connector for Joomla 4.x, 5.x, and 6.x version 1.2.2
 
 * ✨ Report the security level of available extension updates (Joomla! 5.4.9 and later) [gh-1120 in Panopticon]
